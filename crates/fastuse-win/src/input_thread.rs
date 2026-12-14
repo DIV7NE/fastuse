@@ -40,7 +40,7 @@ pub enum InputJob {
     /// Dispatch a single [`InputAction`] through the thread's
     /// [`InputBackend`]. This is the primary entry point for the daemon's
     /// `Request::Computer(...)` handler (Task 10 onwards).
-    Backend(InputAction),
+    Backend(InputAction, fastuse_proto::InputMode),
 }
 
 impl std::fmt::Debug for InputJob {
@@ -49,7 +49,7 @@ impl std::fmt::Debug for InputJob {
             InputJob::Noop => write!(f, "InputJob::Noop"),
             InputJob::Run(_) => write!(f, "InputJob::Run(<fn>)"),
             InputJob::FlushHeldModifiers => write!(f, "InputJob::FlushHeldModifiers"),
-            InputJob::Backend(a) => write!(f, "InputJob::Backend({a:?})"),
+            InputJob::Backend(a, m) => write!(f, "InputJob::Backend({a:?}, {m:?})"),
         }
     }
 }
@@ -143,11 +143,16 @@ impl InputThreadHandle {
         }
     }
 
-    /// Dispatch an [`InputAction`] through the thread's [`InputBackend`].
-    /// Blocks until the action completes. Returns the backend error (if any)
-    /// wrapped in a [`fastuse_proto::Error`].
-    pub fn dispatch(&self, action: InputAction) -> Result<(), fastuse_proto::Error> {
-        match self.send_payload(InputJob::Backend(action)).map_err(|e| {
+    /// Dispatch an [`InputAction`], background route first per `mode`
+    /// (see [`crate::input::background`]), with the thread's [`InputBackend`]
+    /// as system input. Blocks until the action completes and returns the
+    /// route taken.
+    pub fn dispatch(
+        &self,
+        action: InputAction,
+        mode: fastuse_proto::InputMode,
+    ) -> Result<fastuse_proto::InputRoute, fastuse_proto::Error> {
+        match self.send_payload(InputJob::Backend(action, mode)).map_err(|e| {
             tracing::error!(
                 error = ?e,
                 "input thread died — daemon must be restarted (Phase-3 will add respawn)"
@@ -157,8 +162,13 @@ impl InputThreadHandle {
                 "input thread shut down".to_string(),
             )
         })? {
-            InputReplyPayload::Ack => Ok(()),
-            InputReplyPayload::Run(r) => r.map(|_| ()),
+            InputReplyPayload::Ack => Err(fastuse_proto::Error::new(
+                fastuse_proto::ErrorCode::Internal,
+                "expected a route reply, got Ack".to_string(),
+            )),
+            InputReplyPayload::Run(r) => serde_json::from_value(r?).map_err(|e| {
+                fastuse_proto::Error::new(fastuse_proto::ErrorCode::Internal, format!("decode route: {e}"))
+            }),
         }
     }
 
@@ -199,15 +209,11 @@ fn run_job(job: InputJob, backend: &dyn InputBackend) -> InputReplyPayload {
             crate::input::handlers::flush_held_modifiers();
             InputReplyPayload::Ack
         }
-        InputJob::Backend(action) => {
-            match backend.dispatch(action) {
-                Ok(()) => InputReplyPayload::Ack,
-                Err(e) => InputReplyPayload::Run(Err(fastuse_proto::Error::new(
-                    fastuse_proto::ErrorCode::Internal,
-                    format!("backend dispatch: {e}"),
-                ))),
-            }
-        }
+        InputJob::Backend(action, mode) => InputReplyPayload::Run(
+            crate::input::background::dispatch(action, mode, backend).map(|route| {
+                serde_json::to_value(route).expect("InputRoute serializes")
+            }),
+        ),
     }
 }
 

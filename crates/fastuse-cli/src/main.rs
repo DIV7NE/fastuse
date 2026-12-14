@@ -442,8 +442,18 @@ enum BenchCmd {
 /// Top-level wrapper for `computer` subcommands.
 #[derive(clap::Args, Debug)]
 struct ComputerArgs {
+    /// Input route: auto (background first, system input as fallback),
+    /// background (never move the cursor or change focus), foreground
+    /// (system input). Default: the daemon's `[input] mode`.
+    #[arg(long, global = true, value_parser = parse_input_mode)]
+    input_mode: Option<fastuse_proto::InputMode>,
     #[command(subcommand)]
     action: ComputerSubcmd,
+}
+
+fn parse_input_mode(s: &str) -> Result<fastuse_proto::InputMode, String> {
+    serde_json::from_value(serde_json::Value::String(s.to_ascii_lowercase()))
+        .map_err(|_| format!("unknown input mode {s:?}; expected auto | background | foreground"))
 }
 
 /// All `computer` sub-actions. Coordinates are native virtual-desktop pixels.
@@ -897,7 +907,10 @@ fn main() {
             }
 
             // ---- v2 computer subcommands ----
-            Cmd::Computer(ComputerArgs { action }) => {
+            Cmd::Computer(ComputerArgs { input_mode, action }) => {
+                if let Some(m) = input_mode {
+                    let _ = cmd_computer::INPUT_MODE.set(m);
+                }
                 let path = &identity.path;
                 match action {
                     ComputerSubcmd::Screenshot { out, monitor, format } => {

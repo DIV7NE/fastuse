@@ -14,6 +14,7 @@ pub mod degraded;
 pub mod element_actions;
 pub mod find;
 pub mod inspect;
+pub mod invoke;
 pub mod query;
 pub mod tree;
 pub mod walk;

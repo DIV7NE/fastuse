@@ -230,6 +230,11 @@ fn main() {
         gated_count = permissions.gated.len(),
         "permissions resolved",
     );
+    fastuse_win::input::background::set_default_mode(config.input.mode);
+    tracing::info!(
+        input_mode = ?config.input.mode,
+        "default input mode",
+    );
 
     let server_result = rt.block_on(async {
         server::serve(

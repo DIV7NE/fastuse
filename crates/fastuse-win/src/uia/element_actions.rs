@@ -29,16 +29,20 @@ use crate::uia_pool::UiaPoolHandle;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ResolvedElement {
     rect: Rect,
+    /// True when `invoke_first` ran the element's click-equivalent pattern.
+    invoked: bool,
 }
 
 /// Locate the first element matching `selector` under the foreground (or
 /// explicit) HWND, returning its cached bounding rect. Optionally calls
-/// `set_focus` on the element before returning (for type_into_element).
+/// `set_focus` on the element before returning (for type_into_element), or
+/// runs its Invoke/Toggle/SelectionItem pattern (for click_element).
 fn resolve_element(
     pool: &UiaPoolHandle,
     selector: Selector,
     focus_first: bool,
     scroll_into_view_first: bool,
+    invoke_first: bool,
 ) -> Result<ResolvedElement, ProtoError> {
     let hwnd = foreground_hwnd().ok_or_else(|| {
         ProtoError::new(ErrorCode::WindowNotFound, "no foreground window".to_string())
@@ -78,8 +82,16 @@ fn resolve_element(
                 )
             })?;
         }
+        // Invoke only where posted clicks are ignored: some providers (WinForms)
+        // run Invoke synchronously, so a button that opens a dialog would
+        // block this call until the dialog closes.
+        let (cx, cy) = centroid(&target_node.bounding_rect);
+        let invoked = invoke_first
+            && crate::input::background::framework_blocks_mouse(crate::input::backend::Point { x: cx, y: cy })
+            && crate::uia::invoke::invoke_element(&live)?;
         Ok(ResolvedElement {
             rect: target_node.bounding_rect,
+            invoked,
         })
     })
 }
@@ -163,9 +175,17 @@ pub fn handle_click_element(
     selector: Selector,
     modifiers: Option<Vec<String>>,
 ) -> Result<Response, ProtoError> {
-    let resolved = resolve_element(uia_pool, selector, /*focus*/ false, /*scroll*/ true)?;
-    let (cx, cy) = centroid(&resolved.rect);
+    use crate::input::background as bg;
     let mods = modifiers.unwrap_or_default();
+    let invoke_first = mods.is_empty() && bg::default_mode() != fastuse_proto::InputMode::Foreground;
+    let resolved = resolve_element(uia_pool, selector, /*focus*/ false, /*scroll*/ true, invoke_first)?;
+    if resolved.invoked {
+        if let Some(h) = foreground_hwnd() {
+            bg::set_target(windows::Win32::Foundation::HWND(h as *mut _));
+        }
+        return Ok(Response::Element { matched: true });
+    }
+    let (cx, cy) = centroid(&resolved.rect);
     input.run(move || ih::click(cx, cy, MouseButton::Left, 1, &mods, false))?;
     Ok(Response::Element { matched: true })
 }
@@ -178,7 +198,9 @@ pub fn handle_type_into_element(
     selector: Selector,
     text: Redact<String>,
 ) -> Result<Response, ProtoError> {
-    resolve_element(uia_pool, selector, /*focus*/ true, /*scroll*/ false)?;
+    resolve_element(uia_pool, selector, /*focus*/ true, /*scroll*/ false, /*invoke*/ false)?;
+    // SetFocus put the element in front; keys go to the foreground.
+    crate::input::background::clear_target();
     // Unwrap inside this scope only — never log it.
     let payload = text.into_inner();
     tracing::debug!(text_len = payload.len(), "type_into_element dispatch");

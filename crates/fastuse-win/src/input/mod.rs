@@ -5,6 +5,7 @@
 //! from `input_thread.rs` (Phase 1 D-26). Tokio workers MUST NOT call into
 //! these helpers directly.
 
+pub mod background;
 pub mod backend;
 pub mod cursor;
 pub mod handlers;

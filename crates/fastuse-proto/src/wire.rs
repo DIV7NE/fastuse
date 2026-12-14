@@ -1111,6 +1111,35 @@ pub struct ComputerResult {
     /// Scale snapshot the image was captured under (for `Screenshot` / `Zoom`).
     #[serde(default)]
     pub scale: Option<ScaleInfo>,
+    /// How an input action reached the target. `None` for non-input actions.
+    #[serde(default)]
+    pub route: Option<InputRoute>,
+}
+
+/// Which input route a request may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputMode {
+    /// Background route when the target accepts it, otherwise system input.
+    #[default]
+    Auto,
+    /// Background route only; fail with `BACKGROUND_UNAVAILABLE` instead of
+    /// moving the cursor or changing the foreground window.
+    Background,
+    /// System input (`SendInput`) only.
+    Foreground,
+}
+
+/// The route an input action took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputRoute {
+    /// Messages posted to the target window; cursor and foreground untouched.
+    WindowMessage,
+    /// A UI Automation pattern (Invoke, Toggle, SelectionItem) on the target control.
+    UiaInvoke,
+    /// `SendInput` on the real cursor and keyboard.
+    System,
 }
 
 /// Encoded image returned by `Screenshot` / `Zoom`.
@@ -1160,6 +1189,10 @@ pub struct ComputerRequest {
     /// normal.
     #[serde(default)]
     pub coordinates_native: bool,
+    /// Which input route the action may use. `None` = the daemon default
+    /// (`[input] mode` in config.toml, `auto` when unset).
+    #[serde(default)]
+    pub input_mode: Option<InputMode>,
 }
 
 /// Filter for the v2 `list_windows` MCP tool.

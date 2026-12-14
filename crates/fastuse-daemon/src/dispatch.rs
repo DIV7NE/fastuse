@@ -38,6 +38,8 @@ use fastuse_win::capture::{
     handle_zoom_v2,
 };
 use fastuse_win::capture_thread::CaptureThreadHandle;
+use fastuse_win::input::background as bg;
+use fastuse_win::input::backend::Point as BgPoint;
 use fastuse_win::input::handlers as ih;
 use fastuse_win::input_thread::{InputJob, InputThreadHandle};
 use fastuse_win::scaling::ScaleStack;
@@ -139,9 +141,14 @@ pub async fn handle(req: Request, ctx: &DispatchCtx) -> DispatchResult {
             skip_set_cursor_pos,
             opts,
         } => {
-            let inner = run_unit(ctx, &mut win32_us, move || {
-                ih::click(x, y, button, count, &modifiers, skip_set_cursor_pos)
-            });
+            let plain = button == MouseButton::Left && count == 1 && modifiers.is_empty();
+            let inner = match uia_click(ctx, bg::default_mode(), plain, BgPoint { x, y }) {
+                Err(e) => Response::Error(e),
+                Ok(true) => Response::Ack { slept_us: None },
+                Ok(false) => run_unit(ctx, &mut win32_us, move || {
+                    ih::click(x, y, button, count, &modifiers, skip_set_cursor_pos).map(|_| ())
+                }),
+            };
             finalize(inner, opts, ctx)
         }
         Request::MouseMove { x, y, opts } => {
@@ -635,12 +642,15 @@ async fn dispatch_computer(
     use fastuse_win::input::sendinput::Modifiers;
 
     let coordinates_native = req.coordinates_native;
+    let explicit_mode = req.input_mode;
+    let mode = explicit_mode.unwrap_or_else(bg::default_mode);
 
     let ok_response = || Response::Computer(ComputerResult {
         ok: true,
         image: None,
         cursor: None,
         scale: None,
+        route: None,
     });
 
     match req.action {
@@ -670,6 +680,7 @@ async fn dispatch_computer(
                         }),
                         cursor: None,
                         scale: Some(scale_info),
+                        route: None,
                     })
                 }
             }
@@ -680,8 +691,7 @@ async fn dispatch_computer(
             let modifiers = parse_chord_modifiers(text.as_ref().map(|r| r.as_inner().as_str()));
             match resolve_coord(&ctx.scale, coordinate, coordinates_native) {
                 Err(r) => r,
-                Ok(at) => dispatch_input(
-                    ctx,
+                Ok(at) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::MouseClick {
                         at,
                         button: BackendButton::Left,
@@ -697,8 +707,7 @@ async fn dispatch_computer(
         ComputerAction::RightClick { coordinate, humanize } => {
             match resolve_coord(&ctx.scale, coordinate, coordinates_native) {
                 Err(r) => r,
-                Ok(at) => dispatch_input(
-                    ctx,
+                Ok(at) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::MouseClick {
                         at,
                         button: BackendButton::Right,
@@ -714,8 +723,7 @@ async fn dispatch_computer(
         ComputerAction::MiddleClick { coordinate, humanize } => {
             match resolve_coord(&ctx.scale, coordinate, coordinates_native) {
                 Err(r) => r,
-                Ok(at) => dispatch_input(
-                    ctx,
+                Ok(at) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::MouseClick {
                         at,
                         button: BackendButton::Middle,
@@ -731,8 +739,7 @@ async fn dispatch_computer(
         ComputerAction::DoubleClick { coordinate, humanize } => {
             match resolve_coord(&ctx.scale, coordinate, coordinates_native) {
                 Err(r) => r,
-                Ok(at) => dispatch_input(
-                    ctx,
+                Ok(at) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::MouseClick {
                         at,
                         button: BackendButton::Left,
@@ -748,8 +755,7 @@ async fn dispatch_computer(
         ComputerAction::TripleClick { coordinate, humanize } => {
             match resolve_coord(&ctx.scale, coordinate, coordinates_native) {
                 Err(r) => r,
-                Ok(at) => dispatch_input(
-                    ctx,
+                Ok(at) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::MouseClick {
                         at,
                         button: BackendButton::Left,
@@ -772,8 +778,7 @@ async fn dispatch_computer(
                 Err(r) => return r,
                 Ok(p) => p,
             };
-            dispatch_input(
-                ctx,
+            dispatch_input(ctx, mode, explicit_mode,
                 InputAction::Drag {
                     from,
                     to,
@@ -798,7 +803,7 @@ async fn dispatch_computer(
                     }
                 }
             };
-            dispatch_input(ctx, InputAction::MouseDown { at, button: BackendButton::Left })
+            dispatch_input(ctx, mode, explicit_mode, InputAction::MouseDown { at, button: BackendButton::Left })
         }
 
         // ------------------------------------------------------------------
@@ -815,7 +820,7 @@ async fn dispatch_computer(
                     }
                 }
             };
-            dispatch_input(ctx, InputAction::MouseUp { at, button: BackendButton::Left })
+            dispatch_input(ctx, mode, explicit_mode, InputAction::MouseUp { at, button: BackendButton::Left })
         }
 
         // ------------------------------------------------------------------
@@ -828,8 +833,7 @@ async fn dispatch_computer(
                 Err(r) => return r,
                 Ok(p) => p,
             };
-            dispatch_input(
-                ctx,
+            dispatch_input(ctx, mode, explicit_mode,
                 InputAction::MouseMove {
                     from,
                     to,
@@ -847,6 +851,7 @@ async fn dispatch_computer(
                     image: None,
                     cursor: Some([x, y]),
                     scale: None,
+                    route: None,
                 }),
             }
         }
@@ -855,8 +860,7 @@ async fn dispatch_computer(
         ComputerAction::Type { text, humanize } => {
             // Unwrap the Redact only here; never pass it to a format macro.
             let payload = text.into_inner();
-            dispatch_input(
-                ctx,
+            dispatch_input(ctx, mode, explicit_mode,
                 InputAction::KeyType {
                     text: payload,
                     profile: TypingProfile { humanize, ..TypingProfile::default() },
@@ -868,8 +872,7 @@ async fn dispatch_computer(
         ComputerAction::Key { text } => {
             match parse_key_chord(&text.into_inner()) {
                 Err(e) => e,
-                Ok(keys) => dispatch_input(
-                    ctx,
+                Ok(keys) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::KeyChord { keys, hold_ms: None },
                 ),
             }
@@ -879,8 +882,7 @@ async fn dispatch_computer(
         ComputerAction::HoldKey { text, duration } => {
             match parse_key_chord(&text.into_inner()) {
                 Err(e) => e,
-                Ok(keys) => dispatch_input(
-                    ctx,
+                Ok(keys) => dispatch_input(ctx, mode, explicit_mode,
                     InputAction::KeyChord { keys, hold_ms: Some(duration) },
                 ),
             }
@@ -898,7 +900,7 @@ async fn dispatch_computer(
                 ScrollDir::Left => BackendScrollDir::Left,
                 ScrollDir::Right => BackendScrollDir::Right,
             };
-            dispatch_input(ctx, InputAction::Scroll { at, direction, amount: scroll_amount })
+            dispatch_input(ctx, mode, explicit_mode, InputAction::Scroll { at, direction, amount: scroll_amount })
         }
 
         // ------------------------------------------------------------------
@@ -955,6 +957,7 @@ async fn dispatch_computer(
                         }),
                         cursor: None,
                         scale: Some(scale_info),
+                        route: None,
                     })
                 }
             }
@@ -1011,21 +1014,83 @@ fn translate_or_err(
     }
 }
 
-/// Dispatch an [`InputAction`] to the input thread and return `Response::Computer`.
-fn dispatch_input(ctx: &DispatchCtx, action: fastuse_win::input::backend::InputAction) -> Response {
+/// Click the control at `at` through UI Automation when posted mouse input is
+/// refused by the target's UI framework (UWP, WPF, WinUI). Only a plain left
+/// click maps onto Invoke/Toggle/Select. `Ok(false)`: not attempted or no
+/// clickable control there; nothing was done.
+fn uia_click(
+    ctx: &DispatchCtx,
+    mode: fastuse_proto::InputMode,
+    plain_left_click: bool,
+    at: BgPoint,
+) -> Result<bool, Error> {
+    if mode == fastuse_proto::InputMode::Foreground
+        || !plain_left_click
+        || !bg::framework_blocks_mouse(at)
+    {
+        return Ok(false);
+    }
+    let Some(uia) = ctx.uia.as_ref() else { return Ok(false) };
+    let Some(root) = bg::root_at(at) else { return Ok(false) };
+    let before = foreground_window()
+        .map(|w| windows::Win32::Foundation::HWND(w.hwnd as *mut _))
+        .unwrap_or_default();
+    let invoked = fastuse_win::uia::invoke::invoke_at(uia, at.x, at.y)?;
+    if invoked {
+        bg::hand_back_foreground(before, root);
+        bg::set_target(root);
+    }
+    Ok(invoked)
+}
+
+/// Dispatch an [`InputAction`] to the input thread and return `Response::Computer`
+/// with the route it took.
+fn dispatch_input(
+    ctx: &DispatchCtx,
+    mode: fastuse_proto::InputMode,
+    explicit_mode: Option<fastuse_proto::InputMode>,
+    action: fastuse_win::input::backend::InputAction,
+) -> Response {
+    use fastuse_win::input::backend::{InputAction, MouseButton as B};
     let Some(input) = ctx.input.as_ref() else {
         return Response::Error(Error::new(
             ErrorCode::Internal,
             "input thread unavailable".to_string(),
         ));
     };
-    match input.dispatch(action) {
-        Ok(()) => Response::Computer(fastuse_proto::wire::ComputerResult {
+    // An explicit mode is remembered for the app it acted on.
+    let at = match &action {
+        InputAction::MouseClick { at, .. } | InputAction::Scroll { at, .. } => Some(*at),
+        InputAction::Drag { from, .. } => Some(*from),
+        InputAction::MouseMove { to, .. } => Some(*to),
+        _ => None,
+    };
+    let window = match at {
+        Some(at) => bg::root_at(at),
+        None => bg::target(),
+    };
+    if let (Some(m), Some(w)) = (explicit_mode, window) {
+        bg::remember_mode(m, w);
+    }
+    let result = |route| {
+        Response::Computer(fastuse_proto::wire::ComputerResult {
             ok: true,
             image: None,
             cursor: None,
             scale: None,
-        }),
+            route: Some(route),
+        })
+    };
+    if let InputAction::MouseClick { at, button: B::Left, count: 1, modifiers, .. } = &action {
+        let plain = !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.win);
+        match uia_click(ctx, mode, plain, *at) {
+            Err(e) => return Response::Error(e),
+            Ok(true) => return result(fastuse_proto::InputRoute::UiaInvoke),
+            Ok(false) => {}
+        }
+    }
+    match input.dispatch(action, mode) {
+        Ok(route) => result(route),
         Err(e) => Response::Error(e),
     }
 }

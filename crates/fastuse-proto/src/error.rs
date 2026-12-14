@@ -70,6 +70,9 @@ pub enum ErrorCode {
     /// UIA selector resolved to more than one match and the caller did not
     /// pass `--first` (v2.1.0). Carries the match count in the message.
     AmbiguousMatch,
+    /// `input_mode: background` was requested but the target does not accept
+    /// background input; nothing was sent.
+    BackgroundUnavailable,
 }
 
 impl ErrorCode {
@@ -101,6 +104,7 @@ impl ErrorCode {
             Self::EncodeFailed => "ENCODE_FAILED",
             Self::NoElementMatched => "NO_ELEMENT_MATCHED",
             Self::AmbiguousMatch => "AMBIGUOUS_MATCH",
+            Self::BackgroundUnavailable => "BACKGROUND_UNAVAILABLE",
         }
     }
 }
@@ -178,6 +182,7 @@ mod tests {
             ErrorCode::EncodeFailed,
             ErrorCode::NoElementMatched,
             ErrorCode::AmbiguousMatch,
+            ErrorCode::BackgroundUnavailable,
         ] {
             let err = Error::new(code, "test message");
             let bytes = encode_frame(&err).unwrap();

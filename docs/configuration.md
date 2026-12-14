@@ -36,6 +36,22 @@ have random per-key delays drawn from a normal distribution parameterized by
 Per-call override: pass `humanize: false` in any MCP `computer` action, or
 `--instant` on the CLI.
 
+```toml
+[input]
+mode = "auto"   # auto | background | foreground
+```
+
+`mode` picks the input route for requests that do not set one. `auto` posts
+window messages to the target (or runs its UI Automation pattern on UWP, WPF
+and WinUI buttons) and uses `SendInput` only when the target cannot take them.
+`background` never uses `SendInput` and fails with `BACKGROUND_UNAVAILABLE`.
+`foreground` is the pre-2.5 behaviour: `SendInput` on the real cursor, with
+humanized motion. Humanized mouse motion applies only to the system route.
+
+Per-call override: `input_mode` in an MCP `computer` action, or
+`computer --input-mode <mode>` on the CLI. An explicit per-call mode is
+remembered for that app until the daemon restarts.
+
 ## `[scaling]`
 
 ```toml

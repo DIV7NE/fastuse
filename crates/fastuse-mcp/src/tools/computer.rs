@@ -33,6 +33,7 @@ pub fn format_result(action: &ComputerAction, result: ComputerResult) -> CallToo
         "action": action_name(action),
         "cursor": result.cursor,
         "scale": scale_json,
+        "route": result.route,
     });
     contents.push(Content::text(serde_json::to_string(&body).unwrap_or_default()));
 

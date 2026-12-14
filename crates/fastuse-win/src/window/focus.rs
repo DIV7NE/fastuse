@@ -16,8 +16,15 @@ use fastuse_proto::{Error as ProtoError, ErrorCode};
 use crate::window::{list_windows::invalidate_cache, window_not_found};
 
 /// Bring `hwnd` to the foreground. Returns `WindowNotFound` if HWND is
-/// stale.
+/// stale. Keys sent afterwards go to this foreground window.
 pub fn focus_window(hwnd_raw: u64) -> Result<(), ProtoError> {
+    crate::input::background::clear_target();
+    bring_to_front(hwnd_raw)
+}
+
+/// [`focus_window`] without resetting the background key target; used to
+/// give the foreground back after a background click.
+pub fn bring_to_front(hwnd_raw: u64) -> Result<(), ProtoError> {
     let hwnd = HWND(hwnd_raw as *mut _);
     // SAFETY: IsWindow accepts any value.
     if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {

@@ -759,7 +759,12 @@ impl schemars::JsonSchema for ComputerArgs {
                 },
                 "humanize": {
                     "type": "boolean",
-                    "description": "Apply human-like motion and timing jitter (default true)."
+                    "description": "Apply human-like motion and timing jitter (default true). Motion applies to system input only; background clicks have no cursor path."
+                },
+                "input_mode": {
+                    "type": "string",
+                    "enum": ["auto", "background", "foreground"],
+                    "description": "auto (default): window messages or UI Automation so the user's cursor and focus are untouched, system input when the target can't take them. background: never use system input; fails with BACKGROUND_UNAVAILABLE instead. foreground: real cursor and keyboard; use when a background action had no visible effect (games, raw-input apps). An explicit choice is remembered for that app until the daemon restarts."
                 },
                 "monitor": {
                     "type": "integer",
@@ -1540,13 +1545,20 @@ impl Fastuse {
     /// return `TextContent` with a JSON summary (ok, action, cursor, scale).
     #[tool(
         name = "computer",
-        description = "Drive the Windows desktop. Vision-first: take screenshots, then click coordinates returned by analyzing the image. Matches Anthropic computer_20251124 schema."
+        description = "Drive the Windows desktop. Vision-first: take screenshots, then click coordinates returned by analyzing the image. Matches Anthropic computer_20251124 schema. Input goes to the target in the background first (the user's cursor and focus stay put); keys and text follow the window of the last background click. The result's `route` says how it was delivered: window_message, uia_invoke or system. If an action had no visible effect, retry it with input_mode foreground."
     )]
     async fn computer(&self, Parameters(args): Parameters<ComputerArgs>) -> Result<CallToolResult, McpError> {
+        let mut raw = args.raw;
+        let input_mode = match raw.as_object_mut().and_then(|o| o.remove("input_mode")) {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => Some(serde_json::from_value::<fastuse_proto::InputMode>(v).map_err(|e| {
+                McpError::invalid_params(format!("invalid input_mode: {e}"), None)
+            })?),
+        };
         // Claude sends Anthropic's internally-tagged shape
         // (`{"action": "left_click", ...}`); convert to the externally-tagged
         // shape ComputerAction expects on the wire. See `wire::reshape_anthropic_action`.
-        let reshaped = fastuse_proto::wire::reshape_anthropic_action(args.raw)
+        let reshaped = fastuse_proto::wire::reshape_anthropic_action(raw)
             .map_err(|e| McpError::invalid_params(format!("invalid computer action: {e}"), None))?;
         let action: ComputerAction = serde_json::from_value(reshaped)
             .map_err(|e| McpError::invalid_params(format!("invalid computer action: {e}"), None))?;
@@ -1554,6 +1566,7 @@ impl Fastuse {
             .call(Request::Computer(ComputerRequest {
                 action: action.clone(),
                 coordinates_native: false,
+                input_mode,
             }))
             .await?;
         match resp {

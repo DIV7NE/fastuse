@@ -26,6 +26,7 @@ use crate::input::modifier_guard::{
 use crate::input::sendinput::{
     key_unicode, key_unicode_str, key_vk, mouse_button_absolute, mouse_button_flags, mouse_wheel, send,
 };
+use crate::input::background as bg;
 use crate::input::uipi::check_foreground_integrity;
 
 const WHEEL_DELTA: i32 = 120;
@@ -59,8 +60,142 @@ fn parse_mods(tokens: &[String]) -> Result<Vec<ModKey>, ProtoError> {
     Ok(out)
 }
 
+// Public handlers route through `background::route` with the daemon's default
+// input mode: window messages first, the `*_system` SendInput bodies when the
+// target does not accept them.
+
+fn bg_mods(mods: &[ModKey]) -> bg::Mods {
+    bg::Mods {
+        ctrl: mods.contains(&ModKey::Ctrl),
+        shift: mods.contains(&ModKey::Shift),
+        alt: mods.contains(&ModKey::Alt),
+        win: mods.contains(&ModKey::Win),
+    }
+}
+
+fn bg_button(b: MouseButton) -> crate::input::backend::MouseButton {
+    use crate::input::backend::MouseButton as B;
+    match b {
+        MouseButton::Left => B::Left,
+        MouseButton::Right => B::Right,
+        MouseButton::Middle => B::Middle,
+    }
+}
+
+fn pt(x: i32, y: i32) -> crate::input::backend::Point {
+    crate::input::backend::Point { x, y }
+}
+
 /// `click(x, y, button, count, mods, skip_set_cursor_pos)`.
 pub fn click(
+    x: i32,
+    y: i32,
+    button: MouseButton,
+    count: u8,
+    modifiers: &[String],
+    skip_set_cursor_pos: bool,
+) -> Result<fastuse_proto::InputRoute, ProtoError> {
+    let mods = bg_mods(&parse_mods(modifiers)?);
+    bg::route(
+        bg::default_mode(),
+        || bg::click(pt(x, y), bg_button(button), count, mods),
+        || {
+            bg::clear_target();
+            click_system(x, y, button, count, modifiers, skip_set_cursor_pos)
+        },
+    )
+}
+
+/// `mouse_move(x, y)` — moves the real cursor. Stays on system input because
+/// `mouse_down`/`mouse_up` press at the real cursor position.
+pub fn mouse_move(x: i32, y: i32) -> Result<(), ProtoError> {
+    mouse_move_system(x, y)
+}
+
+/// `drag` — fused MOVE + DOWN + MOVE + UP with modifiers held throughout.
+pub fn drag(
+    sx: i32,
+    sy: i32,
+    ex: i32,
+    ey: i32,
+    button: MouseButton,
+    modifiers: &[String],
+) -> Result<(), ProtoError> {
+    let mods = bg_mods(&parse_mods(modifiers)?);
+    bg::route(
+        bg::default_mode(),
+        || bg::drag(pt(sx, sy), pt(ex, ey), bg_button(button), mods),
+        || {
+            bg::clear_target();
+            drag_system(sx, sy, ex, ey, button, modifiers)
+        },
+    )
+    .map(|_| ())
+}
+
+/// `scroll(x, y, direction, amount, mods)`.
+pub fn scroll(
+    x: i32,
+    y: i32,
+    direction: ScrollDirection,
+    amount: i32,
+    modifiers: &[String],
+) -> Result<(), ProtoError> {
+    use crate::input::backend::ScrollDirection as D;
+    let mods = bg_mods(&parse_mods(modifiers)?);
+    let d = match direction {
+        ScrollDirection::Up => D::Up,
+        ScrollDirection::Down => D::Down,
+        ScrollDirection::Left => D::Left,
+        ScrollDirection::Right => D::Right,
+    };
+    bg::route(
+        bg::default_mode(),
+        || bg::scroll(pt(x, y), d, amount, mods),
+        || scroll_system(x, y, direction, amount, modifiers),
+    )
+    .map(|_| ())
+}
+
+/// `type(text)` — posted characters to the background target, else
+/// `KEYEVENTF_UNICODE` to the foreground.
+///
+/// SECURITY: `text` MUST be the exposed payload from a `Redact<String>` —
+/// this function NEVER `tracing::info!`s the text, only its length.
+pub fn type_text(text: &str) -> Result<(), ProtoError> {
+    let mode = bg::default_mode();
+    bg::route_keys(mode, || bg::type_text(text, mode, |_| Duration::ZERO), || type_text_system(text))
+        .map(|_| ())
+}
+
+/// `type(text)` with a fixed inter-character delay. See [`type_text_rated_system`].
+pub fn type_text_rated(text: &str, rate_ms: u32) -> Result<(), ProtoError> {
+    let mode = bg::default_mode();
+    let gap = Duration::from_millis(rate_ms as u64);
+    bg::route_keys(
+        mode,
+        || bg::type_text(text, mode, |_| gap),
+        || type_text_rated_system(text, rate_ms),
+    )
+    .map(|_| ())
+}
+
+/// `key(chord, repeat)`.
+pub fn key(chord_str: &str, repeat: u32) -> Result<(), ProtoError> {
+    let chord = parse(chord_str)?;
+    let mode = bg::default_mode();
+    bg::route_keys(
+        mode,
+        || match bg::chord_vks(&chord) {
+            Some(vks) => bg::key_chord(&vks, repeat, mode),
+            None => Ok(bg::Bg::Skip("key has no virtual-key code in the target layout".into())),
+        },
+        || key_system(chord_str, repeat),
+    )
+    .map(|_| ())
+}
+
+fn click_system(
     x: i32,
     y: i32,
     button: MouseButton,
@@ -83,7 +218,7 @@ pub fn click(
 }
 
 /// `mouse_move(x, y)` — pure cursor move (no buttons).
-pub fn mouse_move(x: i32, y: i32) -> Result<(), ProtoError> {
+fn mouse_move_system(x: i32, y: i32) -> Result<(), ProtoError> {
     check_foreground_integrity()?;
     set_cursor_pos(x, y)
 }
@@ -91,6 +226,7 @@ pub fn mouse_move(x: i32, y: i32) -> Result<(), ProtoError> {
 /// `mouse_down(button)` at the current cursor position.
 pub fn mouse_down(button: MouseButton) -> Result<(), ProtoError> {
     check_foreground_integrity()?;
+    bg::clear_target();
     let ev = INPUT {
         r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_MOUSE,
         Anonymous: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
@@ -127,7 +263,7 @@ pub fn mouse_up(button: MouseButton) -> Result<(), ProtoError> {
 }
 
 /// `drag` — fused MOVE + DOWN + MOVE + UP with modifiers held throughout.
-pub fn drag(
+fn drag_system(
     sx: i32,
     sy: i32,
     ex: i32,
@@ -146,7 +282,7 @@ pub fn drag(
 }
 
 /// `scroll(x, y, direction, amount, mods)`.
-pub fn scroll(
+fn scroll_system(
     x: i32,
     y: i32,
     direction: ScrollDirection,
@@ -171,7 +307,7 @@ pub fn scroll(
 ///
 /// SECURITY: `text` MUST be the exposed payload from a `Redact<String>` —
 /// this function NEVER `tracing::info!`s the text, only its length.
-pub fn type_text(text: &str) -> Result<(), ProtoError> {
+fn type_text_system(text: &str) -> Result<(), ProtoError> {
     check_foreground_integrity()?;
     let events = key_unicode_str(text);
     if events.is_empty() {
@@ -194,7 +330,7 @@ pub fn type_text(text: &str) -> Result<(), ProtoError> {
 /// `rate_ms == 0` is permitted and behaves like the bulk path but still
 /// emits per-char syscalls (no benefit; callers should use [`type_text`]
 /// for the unrestricted-rate case).
-pub fn type_text_rated(text: &str, rate_ms: u32) -> Result<(), ProtoError> {
+fn type_text_rated_system(text: &str, rate_ms: u32) -> Result<(), ProtoError> {
     check_foreground_integrity()?;
     let chars: Vec<char> = text.chars().collect();
     if chars.is_empty() {
@@ -218,7 +354,7 @@ pub fn type_text_rated(text: &str, rate_ms: u32) -> Result<(), ProtoError> {
 }
 
 /// `key(chord, repeat)`.
-pub fn key(chord_str: &str, repeat: u32) -> Result<(), ProtoError> {
+fn key_system(chord_str: &str, repeat: u32) -> Result<(), ProtoError> {
     check_foreground_integrity()?;
     let chord = parse(chord_str)?;
     let _guard = press_chord(&chord.mods);
@@ -325,7 +461,7 @@ mod tests {
     #[test]
     fn type_emits_one_pair_per_bmp_char() {
         setup();
-        type_text("a").unwrap();
+        type_text_system("a").unwrap();
         let evs = mock_sink().take();
         assert_eq!(evs.len(), 2);
     }
@@ -333,7 +469,7 @@ mod tests {
     #[test]
     fn type_emits_two_pairs_for_surrogate_emoji() {
         setup();
-        type_text("a🎉").unwrap();
+        type_text_system("a🎉").unwrap();
         let evs = mock_sink().take();
         // a → 2 events; 🎉 → 4 events (surrogate pair down+up each)
         assert_eq!(evs.len(), 6, "got {evs:?}");
@@ -342,7 +478,7 @@ mod tests {
     #[test]
     fn key_ctrl_s_emits_modifier_then_key() {
         setup();
-        key("ctrl+s", 1).unwrap();
+        key_system("ctrl+s", 1).unwrap();
         let evs = mock_sink().take();
         // Sequence: Ctrl-DOWN (press_chord), S-DOWN, S-UP, Ctrl-UP (guard drop)
         assert_eq!(evs.len(), 4, "got {evs:?}");
@@ -369,7 +505,7 @@ mod tests {
     #[test]
     fn click_double_emits_four_mouse_events() {
         setup();
-        click(100, 100, MouseButton::Left, 2, &[], true).unwrap();
+        click_system(100, 100, MouseButton::Left, 2, &[], true).unwrap();
         let evs = mock_sink().take();
         assert_eq!(evs.len(), 4, "got {evs:?}");
         for ev in &evs {
@@ -380,7 +516,7 @@ mod tests {
     #[test]
     fn drag_emits_two_button_events() {
         setup();
-        drag(0, 0, 200, 200, MouseButton::Left, &[]).unwrap();
+        drag_system(0, 0, 200, 200, MouseButton::Left, &[]).unwrap();
         let evs = mock_sink().take();
         // We send 2 SendInput calls for buttons (DOWN, UP); each is one event.
         assert_eq!(evs.len(), 2, "got {evs:?}");

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Background input, ported from DeepSeek Harness's Windows Computer Use helper
+  (MIT). Clicks, double clicks, hover, in-window drags and wheel scrolls are
+  posted to the window under the point; text and key chords are posted to the
+  window of the last background click, with modifier state set through an
+  attached input queue. Plain left clicks on UWP, WPF and WinUI windows run
+  the control's Invoke, Toggle or SelectionItem pattern instead, and
+  `click-element` does the same. The real cursor does not move, and when a
+  target activates itself (Chromium, UWP) the previous foreground window is
+  restored.
+- `input_mode` (`auto` | `background` | `foreground`) on the `computer` tool,
+  `computer --input-mode` on the CLI, and `[input] mode` in config.toml.
+  `auto` falls back to `SendInput` only when nothing was sent: title bars,
+  menus, the shell, game engines, Chromium and OLE drags, Win-key chords,
+  held keys, and typing into UWP (which brings that window to the front
+  first). An explicit mode is remembered per app for the daemon's lifetime.
+- `computer` results carry `route`: `window_message`, `uia_invoke` or `system`.
+- Error code `BACKGROUND_UNAVAILABLE`.
+
 ## 2.4.0 — 2026-08-22
 
 ### Fixed

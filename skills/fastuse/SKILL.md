@@ -8,8 +8,19 @@ description: Drive the Windows desktop through the fastuse MCP server - screensh
 Vision-first Windows control. You see the screen, then click coordinates. UIA
 tools are for grounding only - they read structure, they never click.
 
-fastuse takes the real cursor. It is not a background agent: while it acts, the
-user cannot use the machine. Keep runs short and say when you are driving.
+Input goes to the target in the background first: clicks, scrolls and drags are
+posted to the window under the point (or run through UI Automation on UWP, WPF
+and WinUI buttons), so the user's cursor and foreground window stay put. Keys
+and text follow the window of the last background click; `focus_window` or a
+system click switches them back to the foreground window. Each result's `route`
+says what happened: `window_message`, `uia_invoke` or `system` (real cursor and
+keyboard, used when the target cannot take background input: title bars,
+games, menus, Chromium drags, typing into UWP).
+
+If an action reports success but changed nothing, repeat it with
+`input_mode: "foreground"`. That choice is remembered for the app until the
+daemon restarts. `input_mode: "background"` never touches the real cursor and
+fails with `BACKGROUND_UNAVAILABLE` instead. CLI: `computer --input-mode <mode>`.
 
 ## Quick start
 

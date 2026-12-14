@@ -34,5 +34,6 @@ pub use wire::{
     ClipFormat, ClipboardGet, ClipboardGetResp, ClipboardSet, FrameError, KillProcess, LaunchApp,
     LaunchAppResp, ListProcesses, ProcFilter, ProcessInfo, ProcessSelector, RegionSpec, Request,
     Response, ScreenshotOpts, ScreenshotPayload, ShellChunk, ShellExec, ShellExecResult, ShellKind,
+    InputMode, InputRoute,
     MAX_FRAME_BYTES,
 };

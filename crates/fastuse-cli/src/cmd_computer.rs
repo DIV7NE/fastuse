@@ -39,11 +39,15 @@ async fn handshake(pipe: &mut NamedPipeClient) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `computer --input-mode`, set once by `main` before any subcommand runs.
+pub static INPUT_MODE: std::sync::OnceLock<fastuse_proto::InputMode> = std::sync::OnceLock::new();
+
 /// Wrap a `ComputerAction` into a `ComputerRequest` with `coordinates_native: true`.
 fn native_req(action: ComputerAction) -> Request {
     Request::Computer(ComputerRequest {
         action,
         coordinates_native: true,
+        input_mode: INPUT_MODE.get().copied(),
     })
 }
 
@@ -103,6 +107,8 @@ fn print_result(result: &ComputerResult, out_path: Option<&Path>) {
         }
     } else if let Some(cursor) = result.cursor {
         println!("{}", json!({ "ok": result.ok, "cursor": cursor }));
+    } else if let Some(route) = result.route {
+        println!("{}", json!({ "ok": result.ok, "route": route }));
     } else {
         println!("{}", json!({ "ok": result.ok }));
     }

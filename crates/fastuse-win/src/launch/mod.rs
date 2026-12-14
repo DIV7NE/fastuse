@@ -35,6 +35,7 @@ use fastuse_proto::{LaunchApp, LaunchAppResp};
 /// 3. PATH lookup — bare binary name walked against `%PATH%`.
 #[tracing::instrument(skip(req), fields(query = %req.query))]
 pub fn launch_app(req: LaunchApp) -> Result<LaunchAppResp, FastuseError> {
+    crate::input::background::clear_target();
     let q = req.query.trim();
     if q.is_empty() {
         return Err(FastuseError::AppNotFound { query: req.query });
