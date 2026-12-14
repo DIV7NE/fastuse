@@ -1,90 +1,170 @@
 ---
 name: fastuse
-description: Drive the Windows desktop through the fastuse MCP server - screenshot, click, type, scroll, read window and process state, and follow application logs. Use when a task needs the Windows GUI rather than the shell: testing or debugging a desktop app you are building, driving Electron or custom-rendered apps (Discord, VS Code, games, emulators), filling native dialogs, or reading what a launched app reports on stdout. Use also when the user mentions fastuse, computer use, controlling the desktop, clicking, or automating a Windows application.
+description: Drive the Windows desktop with fastuse - screenshots, clicks, typing, keys, scrolling, window and process control, UI Automation reads, clipboard, file dialogs and file drops, and app logs. Input goes to the target window in the background first, so the user can keep working. Use for any Windows GUI task - testing a desktop app you are building, driving native, Electron, UWP or custom-rendered apps, filling dialogs, uploading files - and whenever the user says fastuse, computer use, click, type into, open an app and do X, or screenshot my screen.
 ---
 
 # fastuse
 
-Vision-first Windows control. You see the screen, then click coordinates. UIA
-tools are for grounding only - they read structure, they never click.
+Windows computer use through a long-lived daemon. Two surfaces talk to the
+same daemon:
 
-Input goes to the target in the background first: clicks, scrolls and drags are
-posted to the window under the point (or run through UI Automation on UWP, WPF
-and WinUI buttons), so the user's cursor and foreground window stay put. Keys
-and text follow the window of the last background click; `focus_window` or a
-system click switches them back to the foreground window. Each result's `route`
-says what happened: `window_message`, `uia_invoke` or `system` (real cursor and
-keyboard, used when the target cannot take background input: title bars,
-games, menus, Chromium drags, typing into UWP).
+- **CLI** `fastuse-cli.exe` from Bash - one command per call, JSON on stdout,
+  native pixels. On this machine: `D:\projects\computer-use\target\release\fastuse-cli.exe`.
+- **MCP** server `fastuse` (`mcp__fastuse__*`) when it is registered
+  (`fastuse-cli setup-mcp --user`). Its `computer` tool takes coordinates in
+  the scaled space of the last screenshot.
 
-If an action reports success but changed nothing, repeat it with
-`input_mode: "foreground"`. That choice is remembered for the app until the
-daemon restarts. `input_mode: "background"` never touches the real cursor and
-fails with `BACKGROUND_UNAVAILABLE` instead. CLI: `computer --input-mode <mode>`.
+Use whichever this session has. The loop is the same: look, act, check.
 
-## Quick start
+## How input reaches the app
 
+Input goes to the target **in the background first**. The user's cursor does
+not move and their foreground window stays in front.
+
+- Clicks, double clicks, drags inside one window, and scrolls are posted as
+  window messages to the window under the point. What you click is what the
+  screenshot shows at that point, as with a real mouse.
+- On UWP, WPF and WinUI windows, which ignore posted mouse input, a plain left
+  click presses the control through UI Automation (Invoke, Toggle, Select).
+- Text and key chords go to **the window of your last background click**.
+  `focus-window`, `launch-app` and any click that used the real mouse switch
+  keys back to the foreground window.
+- If a target pulls itself to the front when clicked (Edge, Chrome, UWP), the
+  user's previous window is put back.
+
+The real mouse and keyboard (`SendInput`) are used only when nothing could be
+sent in the background: title bars and caption buttons, menus, the taskbar and
+desktop, game engines, drags in Chromium/Electron or between windows, Win-key
+chords, Alt+Tab, Ctrl+Esc, PrintScreen, held keys, separate mouse down/up, and
+typing into UWP apps (that window is brought to the front first).
+
+`computer …` (CLI) and the MCP `computer` tool report the route:
+`"route":"window_message" | "uia_invoke" | "system"`. Top-level CLI commands
+(`click`, `type`, `key` …) route the same way but do not report it.
+
+**When an action says ok but nothing changed**, the app ignores background
+input (games and raw-input apps do). Repeat it with `--input-mode foreground`
+(CLI, on `computer` subcommands) or `input_mode: "foreground"` (MCP). The
+choice is remembered for that app until the daemon restarts.
+`--input-mode background` never touches the real mouse; it fails with
+`BACKGROUND_UNAVAILABLE` instead.
+
+## The loop
+
+1. **Find the window.** `list-windows --title <substr>` (or `--process`).
+   Note its `hwnd` and `bounds`; reuse the hwnd until the window closes.
+2. **Look.** `screenshot-window <hwnd> --out shot.png` (client area plus
+   offset) or `screenshot --out shot.png`, then read the image. For apps that
+   expose UI Automation, `uia-tree --hwnd <hwnd>` gives names and exact bounds,
+   which beat estimating from pixels.
+3. **Act** at native pixel coordinates: `computer left-click X Y --instant`.
+4. **Check** the effect: take a new screenshot, read a UIA name or value, or
+   read the file the app wrote. A result of `ok` means the input was
+   delivered, not that the app did what you wanted. UIA `value` is often
+   `null` even for a text box that holds text (WinForms), so do not treat a
+   null value as "empty".
+
+Coordinates: CLI is native virtual-desktop pixels (a monitor left of the
+primary has negative x). MCP `computer` uses the ~1024-wide space of the most
+recent MCP screenshot and rejects clicks without one. Never mix them.
+
+## Typing
+
+- **Click into the field first**, then type. With background input that click
+  is also what tells fastuse which window gets the keys.
+- `computer type "text" --instant` types without per-key jitter. Without
+  `--instant` it waits about 80 ms per character to look human.
+- Top-level `type "text" --rate 30` sends one character every 30 ms. Use it
+  when keys go through the real keyboard into Modern Notepad
+  (RichEditD2DPT) or WinUI fields, where the bulk path drops characters.
+- A newline in the text arrives as Enter on the background route. On the
+  `system` route it is dropped: send `key enter` between lines instead.
+- After typing, look at the field (screenshot, or the saved file) and quote
+  what is actually there before saying it worked.
+
+## Rules that decide whether a task works
+
+1. **Verify by reading back, and quote it.** Show the actual text, value or
+   file bytes you read. "The command returned ok" is not verification.
+2. **The desktop result must come from the desktop.** When the user asked you
+   to drive an app, do not write the file yourself, paste an answer you
+   computed elsewhere, or edit the output to fix it. Debug the input instead.
+3. **Do not act in a window the user is working in** unless that is the task.
+   Prefer windows you opened. Before typing, make sure your last click landed
+   in the window you mean (keys follow it).
+4. **Say when you are about to take the foreground or the real mouse or
+   keyboard** (`focus-window`, `launch-app --focus`, `--input-mode
+   foreground`, `drag-files`, a `system` route). Whatever the user is typing
+   at that moment lands in the window you brought forward.
+5. **Read app state through UI Automation when it exists.** Calculator's
+   result is `uia-query '{"ByAutomationId":"CalculatorResults"}'` →
+   `"Display is 54"`; do not copy it with Ctrl+C.
+6. **One CLI call per Bash command**, no `;` chains, no `sleep` between
+   actions: chains hide which step failed. Run the CLI from Bash, where JSON
+   selectors quote cleanly.
+
+## Recipes
+
+**Launch an app and work in it**
+
+```bash
+fastuse-cli.exe launch-app notepad --focus            # returns pid and hwnd once it is in front
+fastuse-cli.exe uia-tree --hwnd <HWND> --depth 3      # find the edit area
+fastuse-cli.exe computer left-click X Y --instant
+fastuse-cli.exe computer type "hello" --instant
+fastuse-cli.exe screenshot-window <HWND> --out check.png  # look at the result
 ```
-mcp__fastuse__computer({action: "screenshot"})
-mcp__fastuse__computer({action: "left_click", coordinate: [x, y]})
-```
 
-**Always screenshot before clicking.** Click coordinates are in the scaled
-(~1024-wide) space of the most recent screenshot; without one the daemon has no
-scale context and rejects the click. The CLI (`fastuse-cli`) uses native pixels
-instead - do not mix the two.
+**Press a button by name** (CLI): `click-element '{"ByName":"Save"}' --root-hwnd <HWND>`.
+Add `--first` when several elements match; without it you get `AMBIGUOUS_MATCH`.
+It queries the foreground window unless `--root-hwnd` is given.
 
-## The three rules that break tasks
+**Wait instead of sleeping**: `--wait-for '<selector>'` on an action polls UI
+Automation until the selector matches (default 2000 ms,
+`--wait-timeout-ms`). `wait-for-window --title X` waits for a window.
+`wait-for-idle --hwnd H` reports `focus_settled`; treat it as a hint.
 
-1. **Typing is rate-limited by default, and should stay that way.** `type`
-   defaults to `rate_ms: 30`, which is what survives RichEditD2DPT, WinUI and
-   Modern Notepad. `rate_ms: 0` selects the bulk path: roughly 7ms instead of
-   540ms for a short string, but it drops characters on those controls -
-   measured, `batch verified 42` came back as `h verified 42`. Only opt out
-   when the target is known to tolerate it.
+**Put a file into an app**
 
-2. **Wait for the window, do not sleep.** Use `wait_for_idle` between a click
-   and a follow-up `type`. It returns `focus_settled`, which is what tells you
-   typing will land.
+- A native Open/Save dialog is open (also what a browser `<input type=file>`
+  opens): `file-dialog-set C:\path\file.png --hwnd <HWND>`. Save dialogs need
+  `--allow-new`. An overwrite prompt is reported, not answered.
+- Chat apps, Explorer, web drop zones that accept paste:
+  `clipboard-set-files C:\path\a.png --paste --hwnd <HWND>`.
+- Drop zones that only accept a drag: `drag-files C:\path\a.png --x X --y Y`.
+  This uses the real mouse (say so first). The result's `drop_target` is the
+  window that received the drop; compare it with the one you aimed at.
 
-3. **`focus_window` is enough to type into an app.** It gives the inner edit
-   control keyboard focus - verified against Notepad's RichEditD2DPT. You do
-   not need a click into the text area first.
+**Electron, games, custom-rendered apps**: UI Automation returns little or
+`degraded: true`. Work from screenshots, use keyboard shortcuts (Ctrl+K, Ctrl+P),
+and `inspect-at X Y` to probe a pixel. If clicks report ok but do nothing,
+switch that app to `--input-mode foreground`.
 
-## Batch multi-step work
+**Follow what an app logs** (MCP): `launch_app({query, capture_output: true})`
+returns `log_path`; `tail_file({path, contains, offset})` returns new lines and
+`next_offset` for the next poll. CLI: `launch-app <q> --capture-output` prints
+the log path; read it with the shell.
 
-One `batch` call runs a whole sequence with no model turn between steps, which
-is the difference between one round trip and ten:
+**Many steps at once** (MCP): `batch({steps: [...]})` runs click, type, key,
+scroll, wait, wait_for_idle, focus_window and screenshot steps with no model
+turn between them. Steps stop at the first failure unless `continue_on_error`.
 
-```
-mcp__fastuse__batch({steps: [
-  {action: "focus_window", hwnd: 12345},
-  {action: "wait_for_idle", timeout_ms: 1500},
-  {action: "type", text: "hello"},
-  {action: "key", chord: "ctrl+s"},
-  {action: "screenshot"}
-]})
-```
+## When it fails
 
-Steps stop at the first failure unless `continue_on_error`. End with a
-`screenshot` step to see the result. Type steps default to `rate_ms: 30`.
+| Symptom | Do |
+|---|---|
+| `ok` but nothing happened | Screenshot to confirm, then retry with `--input-mode foreground`. |
+| Keys went to the wrong window | Keys follow your last background click. Click into the right field again, or `focus-window` it. |
+| `BACKGROUND_UNAVAILABLE` | That point or key needs the real input (title bar, menu, shell hotkey). Retry without `--input-mode background`. |
+| `no scale context` (MCP) | Take an MCP screenshot before the click. |
+| `AMBIGUOUS_MATCH` | Narrow the selector with `And`, or pass `--first`. |
+| `DAEMON_SPAWN_FAILED` | `taskkill //F //IM fastuse-daemon.exe`, delete `%LOCALAPPDATA%\fastuse\daemon.pid`, retry. Logs: `%LOCALAPPDATA%\fastuse\logs\`. |
+| `Hit the end of buffer` | The daemon and CLI come from different builds. Stop the daemon and retry. |
+| `PERMISSION_REQUIRED` | Safe mode is on (`FASTUSE_SAFE_MODE=1` or `config.toml`); ask the user. |
 
-## Seeing what an app reports, not just what it draws
+The daemon auto-spawns elevated on the first call and exits after 5 idle
+minutes. `stop` asks it to exit but the process can linger for tens of
+seconds; kill it if a rebuild needs the exe.
 
-A screenshot shows a frozen frame; the exception behind it is in the log.
-
-- App writes its own log (Unity, Unreal, servers): `tail_file({path, contains})`.
-- App writes only to stdout: `launch_app({query, capture_output: true})` returns
-  `log_path`, then `tail_file` it.
-- Poll incrementally: pass the previous `next_offset` back as `offset` so you
-  get only new lines instead of the whole log.
-
-## Grounding a click
-
-`inspect_at({x, y})` reads the UIA element under a pixel without clicking. When
-it returns pixel-only, the surface is custom-rendered - trust the screenshot,
-not the tree. `uia_query` / `uia_tree` work on cooperative apps and return
-nothing useful on Electron or game canvases.
-
-See [REFERENCE.md](REFERENCE.md) for the full tool list, coordinate spaces,
-daemon lifecycle, and known sharp edges.
+See [REFERENCE.md](REFERENCE.md) for every command, MCP tool, selector and
+config option.

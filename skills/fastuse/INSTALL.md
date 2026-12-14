@@ -1,13 +1,25 @@
 # Installing the fastuse skill and hook
 
-Both are optional. fastuse works without them; they remove the two things a
-session otherwise has to rediscover - that the tools exist, and that the daemon
-needs to be up.
+Both are optional. fastuse works without them; they tell a session that the
+tools exist and how to use them.
+
+Build first: `cargo build --release --workspace` puts `fastuse-cli.exe`,
+`fastuse-daemon.exe` and `fastuse-mcp.exe` in `target\release\`. If that path
+is not `D:\projects\computer-use\target\release\`, change the path in
+`SKILL.md` to match.
 
 ## Skill
 
-Copy this directory to `~/.claude/skills/fastuse/` (Windows:
-`%USERPROFILE%\.claude\skills\fastuse\`). The agent loads it by name.
+Copy `SKILL.md` and `REFERENCE.md` to `~/.claude/skills/fastuse/`
+(Windows: `%USERPROFILE%\.claude\skills\fastuse\`). The agent loads it by
+name.
+
+## MCP server (optional)
+
+`fastuse-cli setup-mcp --user` registers `fastuse-mcp.exe` with Claude Code.
+Restart Claude Code afterwards. The CLI alone covers almost everything; MCP
+adds `batch`, `tail_file` and the routed `computer` tool with scaled
+coordinates.
 
 ## SessionStart hook
 
@@ -23,7 +35,7 @@ already there:
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -File \"C:\Users\<you>\.claude\hooks\fastuse-session-start.ps1\"",
+            "command": "pwsh -NoProfile -File \"C:\\Users\\<you>\\.claude\\hooks\\fastuse-session-start.ps1\"",
             "timeout": 15,
             "statusMessage": "Checking fastuse daemon"
           }
@@ -34,8 +46,8 @@ already there:
 }
 ```
 
-The hook starts the daemon only through the `install-autostart` scheduled task,
-so it never raises a UAC prompt at session start. With no task registered it
-does nothing and the daemon auto-spawns on first call as usual.
+The hook starts the daemon only through the `install-autostart` scheduled
+task, so it never raises a UAC prompt at session start. With no task
+registered it does nothing and the daemon auto-spawns on first call.
 
 Run `fastuse-cli install-autostart` once to register that task.

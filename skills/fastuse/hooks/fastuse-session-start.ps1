@@ -29,15 +29,17 @@ $state = if ($running) { 'already running' } elseif ($started) { 'started via sc
 $primer = @"
 fastuse (Windows computer use) is available - daemon $state.
 
-Drive the desktop with mcp__fastuse__computer (screenshot, then click the
-coordinates you see) plus batch, tail_file, wait_for_idle, launch_app and the
-window/process tools. It takes the real cursor, so the user cannot use the
-machine while it acts - keep runs short and say when you are driving.
+Drive the desktop with fastuse-cli.exe or the mcp__fastuse__* tools: look
+(screenshot, uia-tree), act at the coordinates you see, check the result.
+Input goes to the target window in the background first, so the user's cursor
+and foreground window stay put; keys follow the window of the last background
+click. Results report the route (window_message, uia_invoke, system).
 
 Load the 'fastuse' skill before using these tools. It carries the rules that
-decide whether a task works: screenshot before every click, rate_ms 30 when
-typing into Electron/WinUI controls, wait_for_idle between click and type, and
-batch to collapse a multi-step sequence into one call.
+decide whether a task works: click into a field before typing, verify by
+reading the result back, retry with input mode foreground when an action
+reports ok but changes nothing, and say before taking the real mouse or the
+foreground.
 "@
 
 @{
