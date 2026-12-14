@@ -8,11 +8,34 @@ browsers, IDEs) and adversarial apps (Electron, custom-rendered WPF, Direct2D).
 ## Install
 
 ```powershell
+npx fastuse install
+```
+
+This downloads the release binaries (checked against a pinned SHA-256) to
+`%LOCALAPPDATA%\fastuse\bin`, installs the fastuse skill, and sets it up for
+every agent it finds:
+
+| Agent | What it gets |
+|---|---|
+| Claude Code | skill in `~/.claude/skills/fastuse` |
+| Codex, Gemini CLI, DeepSeek Harness | skill in `~/.agents/skills/fastuse`, which all three read |
+| Claude Desktop | MCP server in `claude_desktop_config.json` (it has no shell for the CLI) |
+
+`--mcp` also registers the MCP server with Claude Code, Codex
+(`~/.codex/config.toml`), Gemini CLI (`~/.gemini/settings.json`) and
+DeepSeek Harness (a server row in `~/.dsh/profiles/desktop/cordis.patch.yml`;
+pick another profile with `--dsh-profile`). `--agent claude-code,dsh` limits
+the agents, `--dry-run` shows the changes first, `npx fastuse status` shows
+what is installed, and `npx fastuse uninstall` removes exactly what install
+wrote. Config files are backed up before each edit.
+
+From source:
+
+```powershell
 git clone https://github.com/DIV7NE/fastuse
 cd fastuse
 cargo build --release --workspace
-.\target\release\fastuse-cli.exe setup-mcp --user
-# Restart Claude Code. Done.
+node npm\fastuse.mjs install --from target\release
 ```
 
 ## Quick start

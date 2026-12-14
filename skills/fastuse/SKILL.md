@@ -9,9 +9,10 @@ Windows computer use through a long-lived daemon. Two surfaces talk to the
 same daemon:
 
 - **CLI** `fastuse-cli.exe` from Bash - one command per call, JSON on stdout,
-  native pixels. On this machine: `D:\projects\computer-use\target\release\fastuse-cli.exe`.
+  native pixels. Installed at `{{FASTUSE_CLI}}` (the installer fills this in;
+  in a source checkout it is `target\release\fastuse-cli.exe`).
 - **MCP** server `fastuse` (`mcp__fastuse__*`) when it is registered
-  (`fastuse-cli setup-mcp --user`). Its `computer` tool takes coordinates in
+  (`npx fastuse install --mcp`). Its `computer` tool takes coordinates in
   the scaled space of the last screenshot.
 
 Use whichever this session has. The loop is the same: look, act, check.

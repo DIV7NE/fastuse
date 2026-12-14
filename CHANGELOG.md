@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.6.0 — 2026-12-15
 
 ### Added
+- `npx fastuse install` sets fastuse up for Claude Code, Claude Desktop,
+  Codex, Gemini CLI and DeepSeek Harness: it downloads the release binaries,
+  checks them against a SHA-256 pinned in the package, installs the skill
+  (`~/.claude/skills` and the shared `~/.agents/skills`), and with `--mcp`
+  registers the MCP server in each agent's own config. Edits are marked and
+  backed up, re-runs change nothing, `status` reports, and `uninstall` removes
+  exactly what install recorded.
 - Background input, ported from DeepSeek Harness's Windows Computer Use helper
   (MIT). Clicks, double clicks, hover, in-window drags and wheel scrolls are
   posted to the window under the point; text and key chords are posted to the

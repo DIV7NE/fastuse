@@ -1,31 +1,22 @@
-# Installing the fastuse skill and hook
+# Installing the fastuse skill
 
-Both are optional. fastuse works without them; they tell a session that the
-tools exist and how to use them.
+```powershell
+npx fastuse install            # skill + binaries for every detected agent
+npx fastuse install --mcp      # also register the MCP server everywhere
+npx fastuse status
+npx fastuse uninstall
+```
 
-Build first: `cargo build --release --workspace` puts `fastuse-cli.exe`,
-`fastuse-daemon.exe` and `fastuse-mcp.exe` in `target\release\`. If that path
-is not `D:\projects\computer-use\target\release\`, change the path in
-`SKILL.md` to match.
+See the Install section of the repository README for what goes where. The
+installer replaces `{{FASTUSE_CLI}}` in `SKILL.md` with the installed CLI path;
+a hand-copied skill needs that edit too.
 
-## Skill
+## SessionStart hook (Claude Code, optional)
 
-Copy `SKILL.md` and `REFERENCE.md` to `~/.claude/skills/fastuse/`
-(Windows: `%USERPROFILE%\.claude\skills\fastuse\`). The agent loads it by
-name.
-
-## MCP server (optional)
-
-`fastuse-cli setup-mcp --user` registers `fastuse-mcp.exe` with Claude Code.
-Restart Claude Code afterwards. The CLI alone covers almost everything; MCP
-adds `batch`, `tail_file` and the routed `computer` tool with scaled
-coordinates.
-
-## SessionStart hook
-
-Copy `hooks/fastuse-session-start.ps1` to `~/.claude/hooks/`, then add it to
-the `SessionStart` array in `~/.claude/settings.json`, alongside any hook
-already there:
+`hooks/fastuse-session-start.ps1` starts the daemon at session start through
+the `install-autostart` scheduled task, so no UAC prompt appears, and tells
+the session that fastuse exists. Copy it to `~/.claude/hooks/`, then add it
+to the `SessionStart` array in `~/.claude/settings.json`:
 
 ```json
 {
@@ -46,8 +37,5 @@ already there:
 }
 ```
 
-The hook starts the daemon only through the `install-autostart` scheduled
-task, so it never raises a UAC prompt at session start. With no task
-registered it does nothing and the daemon auto-spawns on first call.
-
-Run `fastuse-cli install-autostart` once to register that task.
+Run `fastuse-cli install-autostart` once to register that task. Without it
+the hook does nothing and the daemon auto-spawns on first call.

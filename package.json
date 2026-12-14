@@ -1,0 +1,30 @@
+{
+  "name": "fastuse",
+  "version": "2.6.0",
+  "description": "Windows computer use for AI agents: installs fastuse and its skill for Claude Code, Claude Desktop, Codex, Gemini CLI and DeepSeek Harness",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DIV7NE/fastuse.git"
+  },
+  "homepage": "https://github.com/DIV7NE/fastuse#readme",
+  "keywords": ["computer-use", "windows", "automation", "mcp", "claude-code", "codex", "gemini", "deepseek", "agent-skills"],
+  "type": "module",
+  "bin": {
+    "fastuse": "npm/fastuse.mjs"
+  },
+  "files": [
+    "npm/fastuse.mjs",
+    "npm/release.json",
+    "skills/fastuse/SKILL.md",
+    "skills/fastuse/REFERENCE.md"
+  ],
+  "scripts": {
+    "test": "node npm/test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": ["win32"],
+  "cpu": ["x64"]
+}
