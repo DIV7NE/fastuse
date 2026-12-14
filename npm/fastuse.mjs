@@ -89,9 +89,13 @@ function fail(msg) {
 const log = (msg) => console.log(msg)
 const exists = (p) => fs.existsSync(p)
 
+// npm puts an extensionless shell shim next to the .cmd launcher, and where.exe
+// lists it first; Windows cannot execute it.
 function onPath(name) {
   const r = spawnSync('where.exe', [name], { encoding: 'utf8' })
-  return r.status === 0 ? r.stdout.split(/\r?\n/).find(Boolean) : null
+  if (r.status !== 0) return null
+  const hits = r.stdout.split(/\r?\n/).filter(l => /\.(exe|cmd|bat)$/i.test(l))
+  return hits.find(l => /\.exe$/i.test(l)) || hits[0] || null
 }
 
 function detectAgents(r) {
@@ -270,7 +274,7 @@ function claudeCodeMcp(r, ch, remove) {
   if (!remove) spawnSync(claude, ['mcp', 'remove', 'fastuse', '-s', 'user'], { shell: claude.endsWith('.cmd'), stdio: 'ignore' })
   const quoted = args.map(a => (/[\s"]/.test(a) ? `"${a}"` : a))
   const res = spawnSync(claude, claude.endsWith('.cmd') ? quoted : args, { shell: claude.endsWith('.cmd'), encoding: 'utf8' })
-  if (res.status !== 0 && !remove) throw new Error(`claude mcp add failed: ${res.stderr || res.stdout}`)
+  if (res.status !== 0 && !remove) throw new Error(`claude mcp add failed: ${res.error?.message || res.stderr || res.stdout}`)
   return true
 }
 
@@ -371,15 +375,22 @@ async function install(opts) {
   if (!manifest.skills.length) log('  no agent that loads skills was selected')
 
   log('MCP:')
+  // One agent failing must not leave the others half-done and unrecorded.
+  const failed = []
   for (const agent of agents) {
     const wanted = agent === 'claude-desktop' || opts.mcp
     if (!wanted) continue
     let done = false
-    if (agent === 'claude-code') done = claudeCodeMcp(r, ch, false)
-    if (agent === 'claude-desktop') done = jsonMcp(r.claudeDesktopConfig, r, ch, false)
-    if (agent === 'codex') done = codexMcp(r, ch, false)
-    if (agent === 'gemini') done = jsonMcp(r.geminiSettings, r, ch, false)
-    if (agent === 'dsh') done = dshMcp(r, opts.dshProfile, ch, false)
+    try {
+      if (agent === 'claude-code') done = claudeCodeMcp(r, ch, false)
+      if (agent === 'claude-desktop') done = jsonMcp(r.claudeDesktopConfig, r, ch, false)
+      if (agent === 'codex') done = codexMcp(r, ch, false)
+      if (agent === 'gemini') done = jsonMcp(r.geminiSettings, r, ch, false)
+      if (agent === 'dsh') done = dshMcp(r, opts.dshProfile, ch, false)
+    } catch (e) {
+      failed.push(agent)
+      log(`  ${agent}: ${e.message}`)
+    }
     if (done) manifest.mcp.push(agent === 'dsh' ? { agent, profile: opts.dshProfile } : { agent })
   }
   if (!manifest.mcp.length) log(`  none${opts.mcp ? '' : ' (pass --mcp to register the MCP server too)'}`)
@@ -393,6 +404,7 @@ async function install(opts) {
   }
 
   if (opts.dryRun) return log('\nDry run: nothing was changed.')
+  if (failed.length) fail(`MCP registration failed for ${failed.join(', ')}; everything else is installed and recorded`)
   log(`
 Done. CLI: ${path.join(r.bin, 'fastuse-cli.exe')}
 Restart your agent so it loads the skill${manifest.mcp.length ? ' and MCP server' : ''}.
